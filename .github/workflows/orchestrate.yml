@@ -116,11 +116,39 @@ jobs:
       - name: Build
         run: cd frontend && npm run build --if-present
 
+  # Workspace-level Rust formatting and clippy checks (#281)
+  lint:
+    name: Rust Lint (fmt + clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-lint-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-lint-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
   # Aggregate status check (#112)
   status:
     name: Monorepo Status
     runs-on: ubuntu-latest
-    needs: [contracts, backend, frontend]
+    needs: [contracts, backend, frontend, lint]
     if: always()
     steps:
       - name: Check status
@@ -135,6 +163,10 @@ jobs:
           fi
           if [[ "${{ needs.frontend.result }}" != "success" ]]; then
             echo "❌ Frontend build/test failed"
+            exit 1
+          fi
+          if [[ "${{ needs.lint.result }}" != "success" ]]; then
+            echo "❌ Rust lint (fmt/clippy) failed"
             exit 1
           fi
           echo "✅ All packages passed"

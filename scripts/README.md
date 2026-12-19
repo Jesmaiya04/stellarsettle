@@ -12,6 +12,7 @@ shipment can be driven end to end with a few friendly flags.
 | `confirm-milestone.sh` | `confirm_milestone` | Buyer (releases payment) |
 | `get-shipment.sh` | `get_shipment` (simulated, never submitted) | Anyone |
 | `generate-bindings.sh` | — regenerates the TypeScript bindings in `bindings/` | — |
+| `reset-local-net.sh` | — tears down and re-seeds the local Soroban network | — |
 
 ## Requirements
 
@@ -86,3 +87,17 @@ local quickstart node:
 stellar container start local
 stellar network use local   # or pass --network local to each script
 ```
+
+### Resetting the local network
+
+When testing contract upgrades you often need a clean slate. Run:
+
+```bash
+make reset-local
+# or directly:
+scripts/reset-local-net.sh
+```
+
+The script stops and removes the local Soroban Docker container, restarts it
+with `stellar-quickstart`, redeploys the contracts, and seeds the test
+accounts with USDC. The whole flow completes in under two minutes.

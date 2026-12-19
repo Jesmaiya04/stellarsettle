@@ -1,4 +1,4 @@
-.PHONY: help test lint fmt dev clean build
+.PHONY: help test lint fmt dev clean build reset-local
 
 # Default target
 help:
@@ -15,6 +15,7 @@ help:
 	@echo "  dev        Start all dev servers (contracts watcher, backend, frontend)"
 	@echo "  build      Build all packages for production"
 	@echo "  clean      Remove build artifacts and dependencies"
+	@echo "  reset-local  Reset local Soroban network (tear down, restart, redeploy, seed)"
 	@echo "  help       Show this help message"
 	@echo ""
 	@echo "Package-specific targets:"
@@ -160,6 +161,11 @@ install:
 	@echo "Installing all dependencies..."
 	cd frontend && npm install
 	@echo "✓ Dependencies installed"
+
+reset-local:
+	@echo "Resetting local Soroban network..."
+	./scripts/reset-local-net.sh
+	@echo "✓ Local network reset complete"
 
 # Parallel development: run multiple commands in parallel (requires GNU make)
 # Usage: make dev-parallel
