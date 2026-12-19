@@ -23,6 +23,7 @@ import { ContractCache } from "./contractCache.js";
 import { registerWalletMutationRateLimit } from "./walletRateLimit.js";
 import { registerStellarSignatureAuth } from "./stellarSignatureAuth.js";
 import { registerShipmentPagination } from "./shipmentsPagination.js";
+import { registerPublicShipments } from "./publicShipments.js";
 import { registerHealthz } from "./healthz.js";
 import { globalAgent as httpAgent } from "node:http";
 import { globalAgent as httpsAgent } from "node:https";
@@ -163,6 +164,7 @@ await registerWalletMutationRateLimit(app, {
 });
 registerStellarSignatureAuth(app);
 registerShipmentPagination(app, database);
+registerPublicShipments(app, database);
 registerHealthz(app, () => rpcHealthy);
 
 app.addHook("onRequest", async (request, reply) => {
