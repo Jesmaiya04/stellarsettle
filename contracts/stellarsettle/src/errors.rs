@@ -42,4 +42,10 @@ pub enum Error {
     /// Insufficient balance to complete the operation.
     /// Raised by: withdraw/transfer entry points.
     InsufficientBalance = 10,
+    /// A disputed amount was zero, negative, or exceeded the milestone amount.
+    /// Raised by: `partial_dispute`.
+    InvalidDisputedAmount = 11,
+    /// A dispute has already been opened for the milestone.
+    /// Raised by: `partial_dispute`.
+    DisputeAlreadyOpen = 12,
 }

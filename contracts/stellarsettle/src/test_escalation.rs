@@ -176,3 +176,148 @@ fn test_check_escalation_non_disputed_milestone_no_event() {
     client.check_escalation(&ship_id, &0u32);
     assert_eq!(t.env.events().all().len(), 0);
 }
+
+// ============================================================
+// #285: partial dispute escalation coverage
+// ============================================================
+
+#[test]
+fn test_check_escalation_partial_dispute_past_threshold_emits_event_and_preserves_split() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let ship_id = sid(&t.env, "ship1");
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &ship_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        1_000_000,
+    );
+
+    client.set_escalation_threshold(&t.buyer, &100u32);
+
+    client.submit_proof(
+        &t.supplier,
+        &ship_id,
+        &0u32,
+        &proof_hash(&t.env),
+        &proof_type(&t.env),
+    );
+    client.partial_dispute(&t.buyer, &ship_id, &0u32, &400_000i128);
+
+    let opened_ledger = client
+        .get_milestone(&ship_id, &0u32)
+        .dispute_opened_ledger
+        .unwrap();
+
+    // Advance the ledger past the escalation threshold.
+    t.env.ledger().set_sequence_number(opened_ledger + 100);
+
+    client.check_escalation(&ship_id, &0u32);
+    let events = t.env.events().all();
+    assert_eq!(events.len(), 1, "exactly one escalation event should fire");
+
+    let (_contract_id, topics, _data) = events.get(0).unwrap();
+    let topic0: Symbol = Symbol::try_from_val(&t.env, &topics.get(0).unwrap()).unwrap();
+    assert_eq!(topic0, Symbol::new(&t.env, "dispute_escalated"));
+
+    // Escalation only emits an event; the partial dispute split is preserved.
+    let milestone = client.get_milestone(&ship_id, &0u32);
+    assert_eq!(milestone.status, MilestoneStatus::Disputed);
+    assert_eq!(milestone.dispute_opened_ledger, Some(opened_ledger));
+    assert_eq!(milestone.disputed_amount, Some(400_000i128));
+    assert_eq!(milestone.undisputed_amount, Some(600_000i128));
+}
+
+#[test]
+fn test_check_escalation_partial_dispute_under_threshold_no_event() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let ship_id = sid(&t.env, "ship1");
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &ship_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        1_000_000,
+    );
+
+    client.set_escalation_threshold(&t.buyer, &100u32);
+
+    client.submit_proof(
+        &t.supplier,
+        &ship_id,
+        &0u32,
+        &proof_hash(&t.env),
+        &proof_type(&t.env),
+    );
+    client.partial_dispute(&t.buyer, &ship_id, &0u32, &250_000i128);
+
+    let opened_ledger = client
+        .get_milestone(&ship_id, &0u32)
+        .dispute_opened_ledger
+        .unwrap();
+
+    // Stay under the escalation threshold.
+    t.env.ledger().set_sequence_number(opened_ledger + 50);
+
+    client.check_escalation(&ship_id, &0u32);
+    assert_eq!(
+        t.env.events().all().len(),
+        0,
+        "no escalation event should fire before threshold elapses"
+    );
+
+    let milestone = client.get_milestone(&ship_id, &0u32);
+    assert_eq!(milestone.status, MilestoneStatus::Disputed);
+    assert_eq!(milestone.disputed_amount, Some(250_000i128));
+    assert_eq!(milestone.undisputed_amount, Some(750_000i128));
+}
+
+#[test]
+fn test_check_escalation_partial_dispute_disabled_threshold_no_event() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let ship_id = sid(&t.env, "ship1");
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &ship_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        1_000_000,
+    );
+
+    // Threshold left at default (0 = disabled).
+    client.submit_proof(
+        &t.supplier,
+        &ship_id,
+        &0u32,
+        &proof_hash(&t.env),
+        &proof_type(&t.env),
+    );
+    client.partial_dispute(&t.buyer, &ship_id, &0u32, &300_000i128);
+
+    t.env
+        .ledger()
+        .set_sequence_number(t.env.ledger().sequence() + 1_000_000);
+
+    client.check_escalation(&ship_id, &0u32);
+    assert_eq!(t.env.events().all().len(), 0);
+
+    let milestone = client.get_milestone(&ship_id, &0u32);
+    assert_eq!(milestone.status, MilestoneStatus::Disputed);
+    assert_eq!(milestone.disputed_amount, Some(300_000i128));
+    assert_eq!(milestone.undisputed_amount, Some(700_000i128));
+}

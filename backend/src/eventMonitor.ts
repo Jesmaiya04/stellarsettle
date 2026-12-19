@@ -4,8 +4,72 @@ type EventsPage = Awaited<ReturnType<rpc.Server["getEvents"]>>;
 export type ContractEvent = EventsPage["events"][number];
 export type RetentionGap = { fromLedger: number; toLedger: number };
 export type ScanCheckpoint = { lastScannedLedger?: number; retentionGap?: RetentionGap };
+export type PartialDisputeOpened = {
+  shipmentId: string;
+  milestoneIndex: number;
+  disputedAmount: bigint;
+  undisputedAmount: bigint;
+};
 type RpcClient = Pick<rpc.Server, "getHealth" | "getEvents">;
 type Logger = { info(data: object, message: string): void; warn(data: object, message: string): void };
+
+const PARTIAL_DISPUTE_TOPIC = "PartialDisputeOpened";
+
+function toBigInt(value: unknown): bigint {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) return BigInt(value.trim());
+  if (value && typeof value === "object" && "toString" in value) {
+    const text = String(value);
+    if (/^-?\d+$/.test(text)) return BigInt(text);
+  }
+  throw new Error(`Cannot decode integer value: ${String(value)}`);
+}
+
+function toNumber(value: unknown): number {
+  const n = Number(toBigInt(value));
+  if (!Number.isSafeInteger(n)) throw new Error(`Integer out of safe range: ${String(value)}`);
+  return n;
+}
+
+function toText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object" && "toString" in value) return String(value);
+  throw new Error(`Cannot decode string value: ${String(value)}`);
+}
+
+// Decodes a PartialDisputeOpened contract event into its domain payload.
+// Returns undefined for any other event type so callers can ignore it.
+export function decodePartialDisputeOpened(event: ContractEvent): PartialDisputeOpened | undefined {
+  const topics = (event as { topic?: unknown[] }).topic ?? [];
+  const isPartialDispute = topics.some((topic) => {
+    try {
+      return toText(topic) === PARTIAL_DISPUTE_TOPIC;
+    } catch {
+      return false;
+    }
+  });
+  if (!isPartialDispute) return undefined;
+
+  const value = (event as { value?: unknown }).value;
+  const fields = Array.isArray(value)
+    ? value
+    : value && typeof value === "object" && "map" in value
+      ? (value as { map: unknown[] }).map
+      : undefined;
+  if (!fields || fields.length < 4) {
+    throw new Error("PartialDisputeOpened event is missing required fields");
+  }
+
+  const [shipmentId, milestoneIndex, disputedAmount, undisputedAmount] = fields;
+  return {
+    shipmentId: toText(shipmentId),
+    milestoneIndex: toNumber(milestoneIndex),
+    disputedAmount: toBigInt(disputedAmount),
+    undisputedAmount: toBigInt(undisputedAmount),
+  };
+}
+=======
 
 export const RETRY_DEFAULTS = { maxAttempts: 4, baseDelayMs: 250 };
 
@@ -115,6 +179,13 @@ export class EventMonitor {
         if (event.ledger >= range.end) { reachedEnd = true; break; }
         if (!Number.isSafeInteger(event.ledger) || event.ledger < range.start) {
           throw new Error("RPC returned an event outside the requested ledger range");
+        }
+        const partialDispute = decodePartialDisputeOpened(event);
+        if (partialDispute) {
+          this.options.log.info(
+            { ...partialDispute, ledger: event.ledger },
+            "Decoded PartialDisputeOpened event",
+          );
         }
         this.options.process(event);
       }

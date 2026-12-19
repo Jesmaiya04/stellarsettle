@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and Release WASM
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Rust toolchain
+        # dtolnay/rust-toolchain stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Build contract in release mode
+        run: cargo build --release --target wasm32-unknown-unknown -p stellarsettle
+
+      - name: Generate SHA-256 checksum
+        run: |
+          cd target/wasm32-unknown-unknown/release
+          sha256sum stellarsettle.wasm > stellarsettle.wasm.sha256
+
+      - name: Publish GitHub Release
+        # softprops/action-gh-release v2.2.1
+        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda
+        with:
+          files: |
+            target/wasm32-unknown-unknown/release/stellarsettle.wasm
+            target/wasm32-unknown-unknown/release/stellarsettle.wasm.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

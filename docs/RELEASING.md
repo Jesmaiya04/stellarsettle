@@ -85,7 +85,41 @@ For each component being released:
 8. [ ] For coordinated releases, deploy in order: contracts → backend → frontend, and verify each stage before proceeding.
 9. [ ] Record the compatible component versions in the release notes.
 
+## Automated contract releases
+
+Pushing a tag matching `v*` triggers the release workflow in [`.github/workflows/release.yml`](../.github/workflows/release.yml). The workflow:
+
+1. Builds the contract in release mode:
+
+   ```
+   cargo build --release --target wasm32-unknown-unknown --manifest-path contracts/stellarsettle/Cargo.toml
+   ```
+
+2. Generates a SHA-256 checksum file alongside the binary (e.g. `stellarsettle.wasm.sha256`).
+3. Creates a GitHub Release for the tag and attaches both the `.wasm` artifact and the checksum file.
+
+### Relationship to component-prefixed tags
+
+The `v*` trigger is a convenience for the contract WASM artifact only. It does **not** replace the component-prefixed tag convention described above: `contract-vX.Y.Z`, `backend-vX.Y.Z`, and `frontend-vX.Y.Z` remain the source of truth for what has been released. A `v*` tag must point at the same commit as the corresponding `contract-vX.Y.Z` tag (i.e. the commit that bumps the version and updates `CHANGELOG.md`), so the published binary matches the documented release.
+
+### Downloading and verifying artifacts
+
+Integrators can download the artifacts from the GitHub Release page for the tag, or with the GitHub CLI:
+
+```
+gh release download v1.2.0 --pattern '*.wasm' --pattern '*.sha256'
+```
+
+Verify the binary before deploying:
+
+```
+sha256sum -c stellarsettle.wasm.sha256
+```
+
+On macOS use `shasum -a 256 -c stellarsettle.wasm.sha256`. A successful check confirms the downloaded `.wasm` matches the checksum produced by CI.
+
 ## See also
 
 - [`CHANGELOG.md`](../CHANGELOG.md)
 - [`README.md`](../README.md) — setup, development, and deployment instructions.
+- [`.github/workflows/release.yml`](../.github/workflows/release.yml) — automated contract WASM release workflow.

@@ -10833,6 +10833,311 @@ impl StellarSettleContract {
     }
 
     // ----------------------------------------------------------
+    // PARTIAL DISPUTE (ISSUE #285)
+    // ----------------------------------------------------------
+
+    /// Open a partial dispute on a milestone, disputing an explicit absolute
+    /// `disputed_amount` (in token units) rather than a percentage.
+    ///
+    /// The disputed amount is held in escrow pending arbiter resolution while
+    /// the undisputed remainder (`milestone_payment - disputed_amount`) is
+    /// released to the supplier immediately.
+    ///
+    /// Emits a `PartialDisputeOpened` event carrying the shipment id, the
+    /// milestone index, the disputed amount and the undisputed amount.
+    pub fn partial_dispute(
+        env: Env,
+        buyer: Address,
+        shipment_id: String,
+        milestone_index: u32,
+        disputed_amount: i128,
+    ) {
+        Self::assert_operation_not_paused(&env, Symbol::new(&env, "dispute"));
+
+        if disputed_amount <= 0 {
+            panic!("disputed_amount must be positive");
+        }
+
+        let mut shipment = Self::get_shipment_internal(&env, &shipment_id);
+
+        if shipment.status != ShipmentStatus::Active {
+            panic!("shipment is not active");
+        }
+        Self::assert_shipment_not_on_hold(&env, &shipment_id);
+        Self::require_buyer_auth(&shipment, &buyer);
+
+        if milestone_index as usize >= shipment.milestones.len() as usize {
+            panic!("invalid milestone index");
+        }
+
+        // Block partial disputes when an approved advance exists to avoid
+        // complex advance-reconciliation across the split portions.
+        let advance_key = DataKey::AdvanceRequest(shipment_id.clone(), milestone_index);
+        if let Some(req) = env
+            .storage()
+            .persistent()
+            .get::<DataKey, AdvanceRequest>(&advance_key)
+        {
+            if req.approved {
+                panic!("partial dispute not allowed when an approved advance exists for this milestone");
+            }
+        }
+
+        let mut milestone = shipment.milestones.get(milestone_index).unwrap();
+        if milestone.status != MilestoneStatus::ProofSubmitted
+            && milestone.status != MilestoneStatus::ConfirmedHeld
+        {
+            panic!("can only dispute a submitted or held proof");
+        }
+        // #519: A pending grade may only be contested by the supplier via raise_dispute.
+        if env
+            .storage()
+            .persistent()
+            .has(&DataKeyExt3::PendingGrade(shipment_id.clone(), milestone_index))
+        {
+            panic!("graded milestone can only be disputed by the supplier");
+        }
+        env.storage()
+            .persistent()
+            .remove(&DataKeyExt3::GradeDispute(shipment_id.clone(), milestone_index));
+
+        // Dispute cooldown check.
+        if shipment.dispute_cooldown_ledgers > 0 {
+            if let Some(last_resolved) = shipment.last_dispute_resolved_ledger {
+                let earliest_allowed = last_resolved + shipment.dispute_cooldown_ledgers;
+                if env.ledger().sequence() < earliest_allowed {
+                    panic!("dispute cooldown period has not elapsed");
+                }
+            }
+        }
+
+        // Auto-confirmation window check.
+        let effective_window = Self::get_effective_auto_confirm_window(&env, &shipment);
+        if effective_window > 0 {
+            if let Some(proof_ledger) = milestone.proof_submitted_ledger {
+                let auto_confirm_ledger = proof_ledger + effective_window;
+                if env.ledger().sequence() >= auto_confirm_ledger {
+                    panic!("milestone has auto-confirmed; dispute window closed");
+                }
+            }
+        }
+
+        Self::assert_dispute_filing_window_ok(&env, &shipment, milestone_index);
+
+        let max_open: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::MaxConcurrentDisputes)
+            .unwrap_or(1u32);
+        if shipment.open_dispute_count >= max_open {
+            panic!("DisputeAlreadyOpen");
+        }
+        // #477: Per-buyer cap across all shipments (only when configured).
+        Self::assert_buyer_dispute_cap_ok(&env, &buyer);
+
+        // Validate the disputed amount against the milestone's gross payment.
+        let full_milestone_payment =
+            Self::milestone_gross_payment(&env, &shipment, milestone_index);
+        if disputed_amount > full_milestone_payment {
+            panic!("disputed_amount exceeds milestone payment");
+        }
+        let undisputed_amount = full_milestone_payment - disputed_amount;
+
+        // Record the disputed / undisputed split in storage.
+        let disputed_key =
+            DataKey::PartialDisputeAmount(shipment_id.clone(), milestone_index);
+        env.storage()
+            .persistent()
+            .set(&disputed_key, &disputed_amount);
+        env.storage().persistent().extend_ttl(
+            &disputed_key,
+            constants::TTL_INITIAL_LEDGERS,
+            constants::TTL_MAX_LEDGERS,
+        );
+        let undisputed_key =
+            DataKey::PartialDisputeUndisputedAmount(shipment_id.clone(), milestone_index);
+        env.storage()
+            .persistent()
+            .set(&undisputed_key, &undisputed_amount);
+        env.storage().persistent().extend_ttl(
+            &undisputed_key,
+            constants::TTL_INITIAL_LEDGERS,
+            constants::TTL_MAX_LEDGERS,
+        );
+
+        // Release the undisputed portion to the supplier immediately.
+        if undisputed_amount > 0 {
+            let mut fee_amount: i128 = 0;
+            let net_undisputed =
+                Self::deduct_fee(&env, undisputed_amount, &shipment.token, &mut fee_amount);
+
+            Self::check_circuit_breaker(&env, undisputed_amount);
+            Self::check_address_outflow(&env, &shipment.supplier, undisputed_amount);
+
+            let token_client = token::Client::new(&env, &shipment.token);
+            if net_undisputed > 0 {
+                token_client.transfer(
+                    &env.current_contract_address(),
+                    &shipment.supplier,
+                    &net_undisputed,
+                );
+            }
+
+            shipment.released_amount += undisputed_amount;
+
+            Self::record_release_counters(
+                &env,
+                shipment.supplier.clone(),
+                shipment.buyers.get(0).unwrap(),
+                shipment.token.clone(),
+                undisputed_amount,
+                net_undisputed,
+            );
+
+            let current_escrowed: i128 = env
+                .storage()
+                .persistent()
+                .get(&DataKey::TotalEscrowed(shipment.token.clone()))
+                .unwrap_or(0);
+            env.storage().persistent().set(
+                &DataKey::TotalEscrowed(shipment.token.clone()),
+                &(current_escrowed - undisputed_amount).max(0),
+            );
+
+            env.events().publish(
+                (
+                    Symbol::new(&env, "partial_uncontested_released"),
+                    shipment_id.clone(),
+                ),
+                (milestone_index, undisputed_amount, fee_amount),
+            );
+        }
+
+        shipment.open_dispute_count += 1;
+        milestone.release_after_ledger = 0;
+        milestone.status = MilestoneStatus::Disputed;
+
+        Self::mark_shipment_had_dispute(&env, &shipment_id);
+
+        // #369: Fresh dispute cycle — clear any prior appeal-window bookkeeping.
+        env.storage()
+            .persistent()
+            .remove(&DataKeyExt2::DisputeResolvedAtLedger(
+                shipment_id.clone(),
+                milestone_index,
+            ));
+        env.storage()
+            .persistent()
+            .remove(&DataKeyExt2::DisputeAppealed(
+                shipment_id.clone(),
+                milestone_index,
+            ));
+
+        Self::append_audit_entry(
+            &env,
+            &mut shipment,
+            buyer.clone(),
+            Symbol::new(&env, "dispute_raised"),
+            Symbol::new(&env, "partial_dispute"),
+        );
+
+        milestone.dispute_opened_ledger = Some(env.ledger().sequence());
+        // #165: Store Unix timestamp so resolve_dispute_timeout can check elapsed seconds.
+        let dispute_opened_at_key =
+            DataKeyExt::DisputeOpenedAt(shipment_id.clone(), milestone_index);
+        env.storage()
+            .persistent()
+            .set(&dispute_opened_at_key, &env.ledger().timestamp());
+        env.storage().persistent().extend_ttl(
+            &dispute_opened_at_key,
+            constants::TTL_INITIAL_LEDGERS,
+            constants::TTL_MAX_LEDGERS,
+        );
+        shipment.milestones.set(milestone_index, milestone);
+
+        env.storage()
+            .persistent()
+            .set(&DataKey::Shipment(shipment_id.clone()), &shipment);
+
+        Self::increment_reputation_internal(&env, &shipment.supplier, 0, 1, 0);
+
+        // Add to active disputes list.
+        let mut disputes: Vec<DisputeEntry> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::ActiveDisputes)
+            .unwrap_or_else(|| Vec::new(&env));
+        disputes.push_back(DisputeEntry {
+            shipment_id: shipment_id.clone(),
+            milestone_index,
+        });
+        Self::record_dispute_raiser(&env, &shipment_id, milestone_index, &buyer);
+        env.storage()
+            .persistent()
+            .set(&DataKey::ActiveDisputes, &disputes);
+
+        // Increment total disputes stat.
+        let mut stats: ContractStats = env
+            .storage()
+            .instance()
+            .get(&DataKey::ContractStats)
+            .unwrap_or(ContractStats {
+                total_shipments: 0,
+                total_volume: 0,
+                total_disputes: 0,
+                completed_shipments: 0,
+            });
+        stats.total_disputes += 1;
+        env.storage()
+            .instance()
+            .set(&DataKey::ContractStats, &stats);
+
+        // #285: Emit the canonical PartialDisputeOpened event.
+        env.events().publish(
+            (
+                Symbol::new(&env, "PartialDisputeOpened"),
+                shipment_id.clone(),
+            ),
+            (
+                milestone_index,
+                disputed_amount,
+                undisputed_amount,
+                buyer.clone(),
+            ),
+        );
+        Self::emit_dispute_opened(&env, &shipment_id, milestone_index, &buyer);
+    }
+
+    // ----------------------------------------------------------
+    // MILESTONE COMPLETION PERCENTAGE (ISSUE #284)
+    // ----------------------------------------------------------
+
+    /// Return the shipment's completion percentage (0–100), computed from the
+    /// milestone payment weights of milestones that are Confirmed or Resolved.
+    ///
+    /// This is the canonical contract-side source of truth for the frontend
+    /// "Milestone Completion Percentage" display: the UI renders the returned
+    /// value directly and maps it to the contract state below.
+    pub fn get_completion_percentage(env: Env, shipment_id: String) -> u32 {
+        let shipment = Self::get_shipment_internal(&env, &shipment_id);
+        let mut completed_weight: u32 = 0;
+        let mut total_weight: u32 = 0;
+        for i in 0..shipment.milestones.len() {
+            let m = shipment.milestones.get(i).unwrap();
+            total_weight += m.payment_percent;
+            if m.status == MilestoneStatus::Confirmed
+                || m.status == MilestoneStatus::Resolved
+            {
+                completed_weight += m.payment_percent;
+            }
+        }
+        if total_weight == 0 {
+            return 0;
+        }
+        ((completed_weight as u64 * 100) / total_weight as u64) as u32
+    }
+
+    // ----------------------------------------------------------
     // RESOLVE DISPUTE
     // ----------------------------------------------------------
 
@@ -21688,6 +21993,8 @@ impl StellarSettleContract {
             bump_key!(DataKey::MilestoneProofWhitelist(shipment_id.clone(), i));
             bump_key!(DataKey::SubmittedProofType(shipment_id.clone(), i));
             bump_key!(DataKey::DisputeContestedPercent(shipment_id.clone(), i));
+            bump_key!(DataKey::PartialDisputeAmount(shipment_id.clone(), i));
+            bump_key!(DataKey::PartialDisputeUndisputedAmount(shipment_id.clone(), i));
             bump_key!(DataKey::EvidenceCount(shipment_id.clone(), i));
 
             bump_key!(DataKeyExt::MilestoneInvoiceHash(shipment_id.clone(), i));

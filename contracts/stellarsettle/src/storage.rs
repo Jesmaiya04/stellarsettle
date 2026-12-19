@@ -91,6 +91,10 @@ pub enum DataKey {
     V1MultiAdminConfig,
     /// Pending admin nominee for two-step transfer.
     V1PendingAdmin,
+    /// Disputed amount for a partial dispute on a milestone.
+    V1PartialDisputeAmount(String, u32),
+    /// Undisputed (remaining) amount for a partial dispute on a milestone.
+    V1PartialDisputeUndisputedAmount(String, u32),
 }
 
 // ============================================================
@@ -254,6 +258,57 @@ pub fn set_active_disputes(env: &Env, disputes: &Vec<DisputeEntry>) {
     env.storage()
         .persistent()
         .set(&DataKey::V1ActiveDisputes, disputes);
+}
+
+// ============================================================
+// PARTIAL DISPUTE SPLIT AMOUNTS
+// ============================================================
+
+pub fn get_partial_dispute_amount(env: &Env, shipment_id: &String, index: u32) -> Option<i128> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::V1PartialDisputeAmount(shipment_id.clone(), index))
+}
+
+pub fn set_partial_dispute_amount(env: &Env, shipment_id: &String, index: u32, amount: i128) {
+    let key = DataKey::V1PartialDisputeAmount(shipment_id.clone(), index);
+    env.storage().persistent().set(&key, &amount);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_INITIAL_LEDGERS, TTL_MAX_LEDGERS);
+}
+
+pub fn get_partial_dispute_undisputed_amount(
+    env: &Env,
+    shipment_id: &String,
+    index: u32,
+) -> Option<i128> {
+    env.storage().persistent().get(&DataKey::V1PartialDisputeUndisputedAmount(
+        shipment_id.clone(),
+        index,
+    ))
+}
+
+pub fn set_partial_dispute_undisputed_amount(
+    env: &Env,
+    shipment_id: &String,
+    index: u32,
+    amount: i128,
+) {
+    let key = DataKey::V1PartialDisputeUndisputedAmount(shipment_id.clone(), index);
+    env.storage().persistent().set(&key, &amount);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_INITIAL_LEDGERS, TTL_MAX_LEDGERS);
+}
+
+pub fn remove_partial_dispute_amounts(env: &Env, shipment_id: &String, index: u32) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::V1PartialDisputeAmount(shipment_id.clone(), index));
+    env.storage().persistent().remove(
+        &DataKey::V1PartialDisputeUndisputedAmount(shipment_id.clone(), index),
+    );
 }
 
 // ============================================================

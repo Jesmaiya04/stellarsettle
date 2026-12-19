@@ -1626,6 +1626,16 @@ There are 235 unique event names across 249 emitted schemas. The source line is 
 - Emitting function(s): `propose_param_change` ([lib.rs:15405](../contracts/stellarsettle/src/lib.rs#L15405))
 - Sample decoded payload: `{"topics":["param_change_proposed",1],"data":[1,1]}`
 
+## `partial_dispute_opened`
+
+### Schema
+
+- Topics: `( Symbol::new(&env, "partial_dispute_opened"), shipment_id.clone(), )`
+- Data shape: `(milestone_index, disputed_amount, undisputed_amount, buyer.clone())`
+- Payload fields: `milestone_index`, `disputed_amount`, `undisputed_amount`, `buyer`
+- Emitting function(s): `partial_dispute` ([lib.rs:10815](../contracts/stellarsettle/src/lib.rs#L10815))
+- Sample decoded payload: `{"topics":["partial_dispute_opened","SHIP-2026-001"],"data":[1,1,1,"G...EXAMPLE"]}`
+
 ## `partial_dispute_raised`
 
 ### Schema

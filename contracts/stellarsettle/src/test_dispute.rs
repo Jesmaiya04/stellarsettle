@@ -393,3 +393,188 @@ fn test_fee_deducted_on_dispute_resolve_approve() {
     assert_eq!(token_client.balance(&t.supplier), net);
     assert_eq!(token_client.balance(&t.treasury), fee);
 }
+
+// ============================================================
+// PARTIAL DISPUTE TESTS
+// ============================================================
+
+#[test]
+fn test_partial_dispute_records_split_amounts() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let shipment_id = String::from_str(&t.env, "SHIP-PARTIAL-OK");
+    let total_amount: i128 = 1_000_000_000;
+
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &shipment_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        total_amount,
+    );
+
+    client.submit_proof(
+        &t.supplier,
+        &shipment_id,
+        &0,
+        &String::from_str(&t.env, "ipfs://d"),
+        &Symbol::new(&t.env, "ipfs"),
+    );
+
+    let milestone_amount = client.get_milestone(&shipment_id, &0).amount;
+    let disputed_amount = milestone_amount / 4;
+
+    client.partial_dispute(&t.buyer, &shipment_id, &0, &disputed_amount);
+
+    let milestone = client.get_milestone(&shipment_id, &0);
+    assert_eq!(milestone.status, MilestoneStatus::Disputed);
+    assert_eq!(milestone.disputed_amount, disputed_amount);
+    assert_eq!(
+        milestone.undisputed_amount,
+        milestone_amount - disputed_amount
+    );
+    assert_eq!(client.get_shipment(&shipment_id).open_dispute_count, 1);
+}
+
+#[test]
+#[should_panic(expected = "InvalidDisputeAmount")]
+fn test_partial_dispute_zero_amount_panics() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let shipment_id = String::from_str(&t.env, "SHIP-PARTIAL-ZERO");
+
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &shipment_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        1_000_000_000,
+    );
+
+    client.submit_proof(
+        &t.supplier,
+        &shipment_id,
+        &0,
+        &String::from_str(&t.env, "ipfs://d"),
+        &Symbol::new(&t.env, "ipfs"),
+    );
+
+    client.partial_dispute(&t.buyer, &shipment_id, &0, &0);
+}
+
+#[test]
+#[should_panic(expected = "InvalidDisputeAmount")]
+fn test_partial_dispute_over_amount_panics() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let shipment_id = String::from_str(&t.env, "SHIP-PARTIAL-OVER");
+
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &shipment_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        1_000_000_000,
+    );
+
+    client.submit_proof(
+        &t.supplier,
+        &shipment_id,
+        &0,
+        &String::from_str(&t.env, "ipfs://d"),
+        &Symbol::new(&t.env, "ipfs"),
+    );
+
+    let milestone_amount = client.get_milestone(&shipment_id, &0).amount;
+    client.partial_dispute(&t.buyer, &shipment_id, &0, &(milestone_amount + 1));
+}
+
+#[test]
+#[should_panic(expected = "DisputeAlreadyOpen")]
+fn test_partial_dispute_respects_open_dispute_limit() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let shipment_id = String::from_str(&t.env, "SHIP-PARTIAL-LIMIT");
+
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &shipment_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        1_000_000_000,
+    );
+
+    client.submit_proof(
+        &t.supplier,
+        &shipment_id,
+        &0,
+        &String::from_str(&t.env, "ipfs://d"),
+        &Symbol::new(&t.env, "ipfs"),
+    );
+    client.submit_proof(
+        &t.supplier,
+        &shipment_id,
+        &1,
+        &String::from_str(&t.env, "ipfs://t"),
+        &Symbol::new(&t.env, "ipfs"),
+    );
+
+    let amount0 = client.get_milestone(&shipment_id, &0).amount;
+    let amount1 = client.get_milestone(&shipment_id, &1).amount;
+
+    client.partial_dispute(&t.buyer, &shipment_id, &0, &(amount0 / 2));
+    assert_eq!(client.get_shipment(&shipment_id).open_dispute_count, 1);
+
+    // Second concurrent dispute exceeds the default limit of 1.
+    client.partial_dispute(&t.buyer, &shipment_id, &1, &(amount1 / 2));
+}
+
+#[test]
+fn test_partial_dispute_frees_slot_on_resolution() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let shipment_id = String::from_str(&t.env, "SHIP-PARTIAL-RESOLVE");
+
+    create_standard_shipment(
+        &client,
+        &t.env,
+        &shipment_id,
+        &t.buyer,
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        1_000_000_000,
+    );
+
+    client.submit_proof(
+        &t.supplier,
+        &shipment_id,
+        &0,
+        &String::from_str(&t.env, "ipfs://d"),
+        &Symbol::new(&t.env, "ipfs"),
+    );
+
+    let milestone_amount = client.get_milestone(&shipment_id, &0).amount;
+    client.partial_dispute(&t.buyer, &shipment_id, &0, &(milestone_amount / 2));
+    assert_eq!(client.get_shipment(&shipment_id).open_dispute_count, 1);
+
+    client.resolve_dispute(&t.arbiter, &shipment_id, &0, &false);
+    assert_eq!(client.get_shipment(&shipment_id).open_dispute_count, 0);
+}

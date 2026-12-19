@@ -15,6 +15,161 @@ Implementation: `StellarSettleContract::get_completion_percentage`
 
 ---
 
+## 0. UX specification
+
+### 0.1 Wireframes and states
+
+The completion percentage is rendered as a single linear progress bar with a
+numeric label, shown on the shipment detail screen and in the shipment list
+card. Three states are specified:
+
+**0 % — nothing settled**
+
+```text
+┌──────────────────────────────────────────────┐
+│ Shipment #1042                    ● Pending  │
+│                                              │
+│  Completion                                  │
+│  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  0 % │
+│  0 of 3 milestones settled                   │
+│  Escrow balance: 1,000.00 USDC               │
+└──────────────────────────────────────────────┘
+```
+
+* Bar is empty (0 % fill), neutral grey track.
+* Label reads `0 %`; sub-label reads `0 of N milestones settled`.
+* Escrow balance equals the full funded amount.
+
+**Partial — e.g. 70 %**
+
+```text
+┌──────────────────────────────────────────────┐
+│ Shipment #1042                    ● Active   │
+│                                              │
+│  Completion                                  │
+│  ██████████████████████████░░░░░░░░░░░░░  70 % │
+│  2 of 3 milestones settled · 1 in progress   │
+│  Escrow balance: 300.00 USDC (30 % remaining)│
+└──────────────────────────────────────────────┘
+```
+
+* Bar is filled proportionally (`width: 70%`), accent colour while in flight.
+* Label reads `70 %`; sub-label counts settled vs. outstanding milestones.
+* Escrow balance is shown alongside, with the remaining share in parentheses.
+* A tooltip on the bar explains the derivation: *"Based on released
+  milestone payments, including approved advances."*
+
+**100 % — fully settled**
+
+```text
+┌──────────────────────────────────────────────┐
+│ Shipment #1042                    ● Completed│
+│                                              │
+│  Completion                                  │
+│  ████████████████████████████████████████ 100 % │
+│  All 3 milestones settled                    │
+│  Escrow balance: 0.00 USDC                   │
+└──────────────────────────────────────────────┘
+```
+
+* Bar is fully filled, success colour.
+* Label reads `100 %`; sub-label reads `All N milestones settled`.
+* Escrow balance reads `0.00 USDC`.
+
+**Edge cases**
+
+* `total_amount == 0` (or no funds funded): render the 0 % state with the
+  sub-label `Awaiting escrow funding`; never render `NaN` or divide by zero.
+* Cancelled / expired shipments: freeze the bar at the last reading and show a
+  muted `Cancelled` badge; the remaining escrow is returned to the buyer.
+* Late-delivery penalties can leave a fully confirmed shipment below 100 %;
+  the bar reflects the settled amount, not the milestone count.
+
+### 0.2 Mapping to contract state
+
+The UI value is read directly from the contract view; the frontend performs no
+arithmetic of its own beyond formatting.
+
+| UI element | Contract source |
+|---|---|
+| Progress bar fill / `%` label | `get_completion_percentage(shipment_id)` |
+| `X of N milestones settled` | `get_milestone(shipment_id, i).status` for `i in 0..N` |
+| Escrow balance | `get_escrow_balance(shipment_id)` |
+| Funded total | `get_shipment(shipment_id).total_amount` |
+
+Derivation inside the contract (see §2): completion is
+`clamp((released_amount + total_advanced_amount) * 100 / total_amount, 0, 100)`,
+where `released_amount` accumulates each milestone's `gross(i)` as it leaves
+escrow and `total_advanced_amount` tracks approved advances in flight. Milestone
+*status* is used only for the human-readable sub-label; the percentage itself is
+money-based, so `ConfirmedHeld` milestones (holdback) do not advance the bar
+until `release_held_payment` credits `released_amount`.
+
+### 0.3 Escrow balance on partial release
+
+Partial release means a milestone's `gross(i)` (or a fraction of it, for
+advances and partial disputes) has left escrow while the shipment is still
+active. The invariant the UI relies on is:
+
+```text
+escrow_balance = total_amount - released_amount - total_advanced_amount
+               = funded - settled
+```
+
+so `escrow_balance == total_amount - settled` and the bar and the balance are
+two views of the same number:
+
+```text
+completion_pct = floor((total_amount - escrow_balance) * 100 / total_amount)
+```
+
+* At 70 % completion of a 1,000.00 USDC shipment, 700.00 USDC has been released
+  and 300.00 USDC remains in escrow.
+* `top_up_escrow` raises `total_amount` without changing `released_amount`, so
+  the bar drops and the balance rises — the UI must re-read both after a top-up.
+* Fees, bonuses, bonds and collateral never enter this identity (§4).
+
+### 0.4 Agreed contract signature
+
+The view function is confirmed as:
+
+```rust
+fn get_completion_percentage(env: Env, shipment_id: String) -> u32;
+```
+
+Read-only, no authorization, not gated by the emergency pause, returns `0..=100`,
+panics with `"shipment not found"` for unknown or archived shipments.
+
+A richer variant is proposed for the frontend to avoid N+1 milestone reads:
+
+```rust
+struct CompletionInfo {
+    percentage: u32,          // 0..=100, same value as get_completion_percentage
+    settled_amount: i128,     // released_amount + total_advanced_amount
+    total_amount: i128,       // funded total
+    escrow_balance: i128,     // total_amount - settled_amount
+    milestones_settled: u32,  // count of milestones with settled funds
+    milestones_total: u32,    // total milestone count
+}
+
+fn get_completion_info(env: Env, shipment_id: String) -> CompletionInfo;
+```
+
+`get_completion_info` is additive: it must return a `percentage` identical to
+`get_completion_percentage` for every state, and the existing function remains
+the canonical minimal read.
+
+### 0.5 Follow-up implementation issue
+
+Frontend rendering of the states above (progress bar component, sub-labels,
+tooltip, edge-case handling) and the optional `get_completion_info` view are
+tracked in the linked implementation issue: **#284-follow-up — "Implement
+milestone completion percentage UI"** (linked from this spec; contract work
+covers `get_completion_info` plus tests asserting parity with
+`get_completion_percentage`).
+
+---
+
 ## 1. Milestone payment weights
 
 Each milestone owns a *weight*: the share of the shipment's `total_amount` that

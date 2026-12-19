@@ -97,3 +97,19 @@ export async function invokeContract(
     `Transaction ${submitted.hash} is still pending. Check it on Stellar Expert.`,
   );
 }
+
+// Opens a partial dispute for a milestone, disputing only `disputedAmount` of the milestone payment.
+export async function partialDispute(
+  wallet: Wallet,
+  shipmentId: string | number,
+  milestoneIndex: number,
+  disputedAmount: bigint | number | string,
+  callbacks?: InvokeCallbacks,
+): Promise<string> {
+  return invokeContract(
+    wallet,
+    "partial_dispute",
+    [scStr(String(shipmentId)), scU32(milestoneIndex), scI128(disputedAmount)],
+    callbacks,
+  );
+}

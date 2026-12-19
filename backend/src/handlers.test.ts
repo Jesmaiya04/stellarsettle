@@ -4,6 +4,7 @@ import {
   decodeMilestoneConfirmed,
   decodeProofSubmitted,
   decodeDisputeResolved,
+  decodePartialDisputeOpened,
   KNOWN_EVENT_TYPES,
 } from "./index.ts";
 
@@ -88,9 +89,40 @@ test("decodeDisputeResolved: outcome from value field when topic absent", () => 
   assert.equal(result!.outcome, "approved");
 });
 
-test("KNOWN_EVENT_TYPES contains all four indexed event types", () => {
+// partial_dispute_opened: topics = [name, shipmentId, milestoneIndex, disputedAmount]
+test("decodePartialDisputeOpened: decodes a valid encoded event payload", () => {
+  const topics = ["partial_dispute_opened", "shipment-ghi", 1, BigInt(2500000)];
+  const result = decodePartialDisputeOpened("evt-5", 400, topics, null);
+  assert.ok(result !== null);
+  assert.equal(result!.type, "partial_dispute_opened");
+  assert.equal(result!.shipmentId, "shipment-ghi");
+  assert.equal(result!.milestoneIndex, 1);
+  assert.equal(result!.disputedAmount, BigInt(2500000));
+  assert.equal(result!.ledger, 400);
+});
+
+test("decodePartialDisputeOpened: returns null for wrong event type", () => {
+  const topics = ["dispute_resolved", "shipment-ghi", 1, BigInt(2500000)];
+  const result = decodePartialDisputeOpened("evt-5", 400, topics, null);
+  assert.equal(result, null);
+});
+
+test("decodePartialDisputeOpened: returns null for missing shipmentId", () => {
+  const topics = ["partial_dispute_opened", "", 1, BigInt(2500000)];
+  const result = decodePartialDisputeOpened("evt-5", 400, topics, null);
+  assert.equal(result, null);
+});
+
+test("decodePartialDisputeOpened: returns null for missing disputedAmount", () => {
+  const topics = ["partial_dispute_opened", "shipment-ghi", 1];
+  const result = decodePartialDisputeOpened("evt-5", 400, topics, null);
+  assert.equal(result, null);
+});
+
+test("KNOWN_EVENT_TYPES contains all five indexed event types", () => {
   assert.ok(KNOWN_EVENT_TYPES.has("dispute_escalated"));
   assert.ok(KNOWN_EVENT_TYPES.has("milestone_confirmed"));
   assert.ok(KNOWN_EVENT_TYPES.has("proof_submitted"));
   assert.ok(KNOWN_EVENT_TYPES.has("dispute_resolved"));
+  assert.ok(KNOWN_EVENT_TYPES.has("partial_dispute_opened"));
 });
