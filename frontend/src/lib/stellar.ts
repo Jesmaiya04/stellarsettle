@@ -30,6 +30,8 @@ export type Shipment = {
   milestone_count: number;
   open_disputes: number;
   created_at: number;
+  secondary_buyer?: string;
+  secondary_approval_pending?: boolean;
 };
 export type Milestone = { index: number; name: string; payment_percent: number; status: string };
 export type DisputeEvidence = {
