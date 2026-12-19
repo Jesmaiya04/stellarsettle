@@ -19,6 +19,18 @@ Architecture
 Data Structures
 Contract Functions
 Allowed token list
+
+### Deployed contract IDs
+
+| Network | Contract | Contract ID | Deployment date |
+| --- | --- | --- | --- |
+| Testnet | StellarSettle escrow | Set `VITE_STELLAR_TESTNET_CONTRACT_ID` | Configure per release |
+| Mainnet | StellarSettle escrow | TBD | TBD |
+| Testnet | Loan manager | Set `VITE_LOAN_MANAGER_TESTNET_CONTRACT_ID` | Configure per release |
+| Mainnet | Loan manager | TBD | TBD |
+
+Deployment automation should update this table and the corresponding environment
+variables together so frontend network switching cannot select stale identifiers.
 Invoice hash
 rebalance_milestones
 Milestone Payee Splits

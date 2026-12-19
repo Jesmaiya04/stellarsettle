@@ -2,3 +2,4 @@
 .network-switcher select { flex: 1; background: transparent; color: inherit; border: 0; font: inherit; cursor: pointer; }
 .network-switcher-dot { width: 8px; height: 8px; border-radius: 50%; background: #30a46c; }
 .network-switcher-dot.mainnet { background: #f5a524; }
+.network-warning { margin: 6px 0 0; color: #8a4b08; font-size: 11px; max-width: 240px; }

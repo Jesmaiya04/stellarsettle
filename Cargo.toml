@@ -3,6 +3,8 @@ resolver = "2"
 members = [
   "contracts/*",
 ]
+# Keep dependency-policy tools scoped to every contract, including loan_manager.
+exclude = []
 
 [workspace.dependencies]
 soroban-sdk = "29"
