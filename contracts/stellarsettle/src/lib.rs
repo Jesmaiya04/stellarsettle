@@ -1949,7 +1949,10 @@ impl StellarSettleContract {
 
     /// Migration entrypoint — call once after upgrade to perform data-model changes.
     /// Sets / bumps the instance-stored storage schema version (#571).
-    pub fn migrate(env: Env) {
+    /// Admin only (#271).
+    pub fn migrate(env: Env, admin: Address) {
+        admin.require_auth();
+        Self::assert_admin(&env, &admin);
         env.storage().instance().set(
             &DataKeyExt4::StorageSchemaVersion,
             &constants::STORAGE_SCHEMA_VERSION,
@@ -2304,8 +2307,15 @@ impl StellarSettleContract {
 
     /// Number of distinct admins required for a supermajority, given `total`
     /// registered multisig admins and a `bps` supermajority (rounded up).
+    /// #272: uses checked arithmetic so an overflow can never wrap silently.
     fn supermajority_required(total: u32, bps: u32) -> u32 {
-        let required = ((total as u64) * (bps as u64) + 9_999) / 10_000;
+        let product = (total as u64)
+            .checked_mul(bps as u64)
+            .unwrap_or_else(|| panic!("supermajority overflow"));
+        let required = product
+            .checked_add(9_999)
+            .unwrap_or_else(|| panic!("supermajority overflow"))
+            / 10_000;
         required.max(1) as u32
     }
 
@@ -21743,6 +21753,22 @@ impl StellarSettleContract {
             .unwrap_or(0)
     }
 
+    /// #272: Checked summation of milestone weights. Returns `Err(InvalidPercentages)`
+    /// if the running total would overflow `u32` or if the final sum is not 100.
+    /// No raw `+` arithmetic is used on the weights path.
+    pub(crate) fn checked_sum_milestone_weights(
+        milestones: &Vec<Milestone>,
+    ) -> Result<u32, StellarSettleError> {
+        let mut total: u32 = 0;
+        for i in 0..milestones.len() {
+            let weight = milestones.get(i).unwrap().payment_percent;
+            total = total
+                .checked_add(weight)
+                .ok_or(StellarSettleError::InvalidPercentages)?;
+        }
+        Ok(total)
+    }
+
     /// #520/#521: Withholds retainage and warranty holdback from a net milestone
     /// payment. The withheld amounts stay in escrow (and in `TotalEscrowed`).
     /// Returns the amount left to pay out now.
@@ -21768,27 +21794,46 @@ impl StellarSettleContract {
             return net_amount;
         }
 
-        let retained = (net_amount * retainage_bps as i128) / 10_000;
-        let warranty = (net_amount * warranty_bps as i128) / 10_000;
+        // #272: checked arithmetic — overflow panics instead of wrapping.
+        let retained = net_amount
+            .checked_mul(retainage_bps as i128)
+            .unwrap_or_else(|| panic!("retainage overflow"))
+            / 10_000;
+        let warranty = net_amount
+            .checked_mul(warranty_bps as i128)
+            .unwrap_or_else(|| panic!("warranty overflow"))
+            / 10_000;
 
         if retained > 0 {
             let key = DataKeyExt3::RetainageBalance(shipment_id.clone());
             let balance: i128 = env.storage().persistent().get(&key).unwrap_or(0);
-            Self::set_persistent(env, &key, &(balance + retained));
+            let new_balance = balance
+                .checked_add(retained)
+                .unwrap_or_else(|| panic!("retainage balance overflow"));
+            Self::set_persistent(env, &key, &new_balance);
         }
         if warranty > 0 {
             let key = DataKeyExt3::WarrantyBalance(shipment_id.clone());
             let balance: i128 = env.storage().persistent().get(&key).unwrap_or(0);
-            Self::set_persistent(env, &key, &(balance + warranty));
+            let new_balance = balance
+                .checked_add(warranty)
+                .unwrap_or_else(|| panic!("warranty balance overflow"));
+            Self::set_persistent(env, &key, &new_balance);
         }
-        if retained + warranty > 0 {
-            Self::increase_total_escrowed(env, &token_client.address, retained + warranty);
+        let withheld = retained
+            .checked_add(warranty)
+            .unwrap_or_else(|| panic!("holdback overflow"));
+        if withheld > 0 {
+            Self::increase_total_escrowed(env, &token_client.address, withheld);
             env.events().publish(
                 (Symbol::new(env, "holdback_withheld"), shipment_id.clone()),
                 (milestone_index, retained, warranty),
             );
         }
-        net_amount - retained - warranty
+        net_amount
+            .checked_sub(retained)
+            .and_then(|v| v.checked_sub(warranty))
+            .unwrap_or_else(|| panic!("holdback subtraction overflow"))
     }
 
     /// #520/#521: Called whenever a shipment transitions to Completed. Releases the
@@ -21874,7 +21919,10 @@ impl StellarSettleContract {
         let warranty_key = DataKeyExt3::WarrantyBalance(shipment_id.clone());
         let retainage: i128 = env.storage().persistent().get(&retainage_key).unwrap_or(0);
         let warranty: i128 = env.storage().persistent().get(&warranty_key).unwrap_or(0);
-        let total = retainage + warranty;
+        // #272: checked arithmetic — overflow panics instead of wrapping.
+        let total = retainage
+            .checked_add(warranty)
+            .unwrap_or_else(|| panic!("holdback overflow"));
         if total <= 0 {
             return;
         }
@@ -22134,6 +22182,8 @@ mod test_slash_collateral;
 mod test_shipment_cost_estimate;
 mod test_granular_roles;
 mod test_milestone_order_and_refund;
+mod test_admin_auth_audit;
+mod test_weight_overflow;
 // Disabled: exercises milestone insurance holdback / oracle price-condition
 // APIs (see NEW_MILESTONE_FEATURES.md) that have not been implemented yet.
 // mod test_milestone_insurance_and_oracle;

@@ -4,6 +4,29 @@ StellarSettle is a distributed escrow system spanning smart contracts, backend A
 
 ## Smart Contract Threats & Mitigations
 
+### STRIDE Threat Model (Escrow Contract)
+
+The table below maps each STRIDE category to a concrete threat against the escrow contract and the mitigation that addresses it. Mitigations marked *(see above/below)* are described in more detail in the sections that follow.
+
+| STRIDE Category | Threat | Mitigation |
+| --- | --- | --- |
+| **Spoofing** | An attacker impersonates a buyer or supplier by calling `create_shipment` or submitting milestone proofs without being a legitimate party to the shipment. | Every party address is stored on-chain at shipment creation and every state-changing call requires `require_auth` for the acting party (buyer, supplier, or arbiter). Proof submissions are checked against the stored party address, not a caller-supplied one. See *Access Control* below. |
+| **Tampering** | A malicious party manipulates milestone proof data (e.g., forged or replayed proof hashes, wrong proof type) to mark a milestone as delivered when it was not. | Proofs are validated for expected type and hash format before acceptance, and a confirmed milestone is written to immutable contract state that cannot be re-opened or overwritten. See *State Machine Violation* below. |
+| **Repudiation** | A party denies having confirmed a milestone or authorized a shipment action. | Every confirmation emits an on-chain event and persists the confirming party and timestamp in contract state, providing a non-repudiable audit trail. |
+| **Information Disclosure** | Private shipment amounts or party details are exposed to unauthorized observers. | Reads of shipment data are access-controlled to the involved parties, and emitted events carry minimal payloads (identifiers and status, not amounts or addresses beyond what is required). See *Sensitive Data Exposure* for the backend equivalent. |
+| **Denial of Service** | An attacker floods the contract with spam shipments or proofs, exhausting storage or blocking legitimate operations. | Per-account rate limits and anti-spam deposits on shipment creation, plus TTL management on temporary storage entries so stale data is reclaimed. See *Rate Limiting* for the backend equivalent. |
+| **Elevation of Privilege** | A non-admin account invokes admin-only functions (e.g., fee configuration or arbiter changes). | Admin functions compare the caller against the stored admin address and require `require_auth` before any state change. See *Access Control* below. |
+
+### Re-entrancy Analysis
+
+Soroban's execution model makes classic re-entrancy largely inapplicable to the escrow contract:
+
+- **Single-threaded, transactional execution**: A contract invocation runs to completion in a single thread; there is no concurrent execution that could interleave two calls against the same contract state.
+- **Atomic cross-contract calls**: When the escrow contract calls the USDC Stellar Asset Contract (SAC) to transfer funds, the call is synchronous and part of the same transaction. If the SAC call fails (or any subsequent step fails), the entire transaction — including all state changes made before the call — is rolled back.
+- **No asynchronous callbacks mid-invocation**: Soroban does not deliver callbacks or re-enter the calling contract while an invocation is in flight, so a malicious token contract cannot call back into the escrow contract between a balance check and a transfer.
+
+Because of this, the USDC SAC transfer calls in the escrow contract cannot be exploited via re-entrancy in the way that EVM contracts can. As defense in depth, the contract still follows checks-effects-interactions: shipment and milestone state is updated *before* the external SAC transfer is invoked, so even if a future Soroban release or a non-standard token contract changed the execution guarantees, the contract would not be left in an inconsistent state. See the [Soroban contract execution and authorization documentation](https://developers.stellar.org/docs/learn/fundamentals/contract-development/contract-interactions/authorization) for details on how Soroban handles cross-contract calls and authorization.
+
 ### Re-entrancy
 
 **Threat**: Malicious contract calls back into StellarSettle during execution, draining escrow funds.

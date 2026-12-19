@@ -109,3 +109,50 @@ fn test_concurrent_conflicting_amendments_do_not_overwrite() {
         assert_eq!(client.get_amendment_log(&shipment_id, &0).len(), 1);
     }
 }
+
+// #272: milestone weight arithmetic must never wrap on overflow.
+// Soroban enables integer overflow checks by default (including in release
+// builds), so checked arithmetic panics instead of silently wrapping. A sum of
+// weights exceeding u32::MAX must therefore be rejected rather than accepted.
+#[test]
+#[should_panic]
+fn test_milestone_weight_sum_overflow_is_caught() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let shipment_id = String::from_str(&t.env, "SHIP-WEIGHT-OVERFLOW");
+
+    // Three weights of u32::MAX / 2 + 1 each: their sum overflows u32.
+    let big_weight: u32 = u32::MAX / 2 + 1;
+    let mut milestones = Vec::new(&t.env);
+    for i in 0..3u32 {
+        milestones.push_back(Milestone {
+            name: String::from_str(&t.env, "Overflow"),
+            payment_percent: big_weight,
+            proof_hash: String::from_str(&t.env, ""),
+            proof_type: Symbol::new(&t.env, "none"),
+            completed: false,
+            completed_at: 0,
+            disputed: false,
+            dispute_opened_at: 0,
+            dispute_reason: String::from_str(&t.env, ""),
+            dispute_resolved: false,
+            dispute_resolution: String::from_str(&t.env, ""),
+            dispute_resolved_at: 0,
+            notes: Vec::new(&t.env),
+            amendment_log: Vec::new(&t.env),
+            _reserved: i,
+        });
+    }
+
+    client.create_shipment(
+        &shipment_id,
+        &single_buyer_vec(&t.env, &t.buyer),
+        &t.supplier,
+        &t.logistics,
+        &t.arbiter,
+        &t.token_id,
+        &1_000_000_000,
+        &milestones,
+        &default_options(&t.env),
+    );
+}

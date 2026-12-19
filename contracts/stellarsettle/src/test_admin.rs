@@ -144,6 +144,15 @@ fn test_non_admin_cannot_pause() {
     client.pause(&t.supplier);
 }
 
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_unpause() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.pause(&t.buyer);
+    client.unpause(&t.supplier);
+}
+
 // ============================================================
 // ADMIN CONTROL TESTS: MIN MILESTONE PERCENT & SETTINGS
 // ============================================================
@@ -365,6 +374,131 @@ fn test_upgrade_non_admin_rejected() {
 
     let fake_hash = BytesN::from_array(&t.env, &[0u8; 32]);
     client.upgrade(&t.supplier, &fake_hash);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_fee_bps() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_fee_bps(&t.supplier, &100);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_treasury() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_treasury(&t.supplier, &t.logistics);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_dispute_bond() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_dispute_bond(&t.supplier, &1_000);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_max_milestones() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_max_milestones(&t.supplier, &10);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_auto_release_delay() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_auto_release_delay(&t.supplier, &100);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_penalty_bps() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_penalty_bps(&t.supplier, &10);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_transfer_admin() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.transfer_admin(&t.supplier, &t.logistics);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_accept_admin() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.transfer_admin(&t.buyer, &t.logistics);
+    // supplier is not the pending admin
+    client.accept_admin(&t.supplier);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_blacklist_address() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let reason = BytesN::from_array(&t.env, &[4u8; 32]);
+    client.blacklist_address(&t.supplier, &t.logistics, &reason);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_remove_from_blacklist() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    let reason = BytesN::from_array(&t.env, &[5u8; 32]);
+    client.blacklist_address(&t.buyer, &t.logistics, &reason);
+    client.remove_from_blacklist(&t.supplier, &t.logistics);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_min_milestone_percent() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_min_milestone_percent(&t.logistics, &5);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_admin_log_cap() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_admin_log_cap(&t.supplier, &10);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_clear_admin_log() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.clear_admin_log(&t.supplier);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_paused() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_paused(&t.supplier, &true);
+}
+
+#[test]
+#[should_panic(expected = "unauthorized")]
+fn test_non_admin_cannot_set_contract_version() {
+    let t = setup();
+    let client = StellarSettleContractClient::new(&t.env, &t.contract_id);
+    client.set_contract_version(&t.supplier, &2);
 }
 
 // ============================================================
