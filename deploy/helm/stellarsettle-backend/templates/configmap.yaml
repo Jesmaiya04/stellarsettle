@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "stellarsettle-backend.fullname" . }}
+  labels:
+    {{- include "stellarsettle-backend.labels" . | nindent 4 }}
+data:
+  STELLAR_NETWORK: {{ .Values.config.stellarNetwork | quote }}
+  STELLAR_RPC_URL: {{ .Values.config.stellarRpcUrl | quote }}
+  STELLAR_CONTRACT_ID: {{ .Values.config.stellarContractId | quote }}
+  POLL_INTERVAL_MS: {{ .Values.config.pollIntervalMs | quote }}
+  WEB_ORIGIN: {{ .Values.config.webOrigin | quote }}
+  DATABASE_PATH: {{ .Values.config.databasePath | quote }}
+  HOST: {{ .Values.config.host | quote }}
+  PORT: {{ .Values.config.port | quote }}

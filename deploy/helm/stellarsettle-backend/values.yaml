@@ -1,0 +1,130 @@
+# Default values for stellarsettle-backend.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+# -- Number of pod replicas to run for the backend Deployment.
+# Increase this for higher availability; the Service load-balances across all replicas.
+replicaCount: 1
+
+image:
+  # -- Container image repository (without tag).
+  # Point this at your registry, e.g. ghcr.io/your-org/stellarsettle-backend.
+  repository: ghcr.io/stellarsettle/stellarsettle-backend
+  # -- Container image tag. Pin to an immutable tag or digest in production.
+  tag: latest
+  # -- Image pull policy. Use "Always" with mutable tags like "latest",
+  # or "IfNotPresent" with immutable tags.
+  pullPolicy: IfNotPresent
+
+# -- Optional list of image pull secrets (names of existing Kubernetes secrets)
+# used to pull the image from a private registry.
+imagePullSecrets: []
+
+# -- Override the chart name used in resource names and labels.
+nameOverride: ""
+# -- Override the fully qualified release name used in resource names and labels.
+fullnameOverride: ""
+
+service:
+  # -- Kubernetes Service type. Use ClusterIP for in-cluster access,
+  # NodePort/LoadBalancer to expose externally, or LoadBalancer behind a cloud LB.
+  type: ClusterIP
+  # -- Port exposed by the Service (the port clients connect to).
+  port: 80
+  # -- Port the container listens on; traffic to `service.port` is forwarded here.
+  targetPort: 3000
+
+# -- Non-secret environment configuration rendered into the ConfigMap and
+# injected into the container via envFrom. Every key becomes an environment variable.
+config:
+  # -- Stellar network to target: "testnet", "futurenet", or "public".
+  STELLAR_NETWORK: testnet
+  # -- Stellar RPC (Soroban) endpoint URL used to submit and query transactions.
+  STELLAR_RPC_URL: https://soroban-testnet.stellar.org
+  # -- Contract ID (C...) of the deployed StellarSettle contract on the target network.
+  STELLAR_CONTRACT_ID: ""
+  # -- Interval in milliseconds between backend polling cycles for on-chain events.
+  POLL_INTERVAL_MS: "5000"
+  # -- Allowed web origin(s) for CORS, e.g. https://app.example.com.
+  # Use a comma-separated list if multiple origins are required.
+  WEB_ORIGIN: http://localhost:3000
+  # -- Filesystem path where the backend stores its SQLite database file.
+  # Mount a persistent volume at this path if data must survive pod restarts.
+  DATABASE_PATH: /data/stellarsettle.db
+
+# -- Secret references injected as environment variables. Each entry maps an
+# environment variable name to a key inside an existing Kubernetes Secret
+# (created out-of-band, e.g. via `kubectl create secret` or an external secrets
+# operator). The chart does not create these secrets.
+secretEnv:
+  # -- Environment variable name for the metadata API key.
+  METADATA_API_KEY:
+    # -- Name of the existing Kubernetes Secret containing the key.
+    secretName: stellarsettle-backend-secrets
+    # -- Key within that Secret whose value is exposed as METADATA_API_KEY.
+    secretKey: METADATA_API_KEY
+
+# -- Resource requests and limits for the backend container.
+# Requests drive scheduling; limits cap usage. Tune to your workload.
+resources:
+  requests:
+    # -- Minimum CPU requested for scheduling (e.g. "100m" = 0.1 CPU).
+    cpu: 100m
+    # -- Minimum memory requested for scheduling.
+    memory: 128Mi
+  limits:
+    # -- Maximum CPU the container may use.
+    cpu: 500m
+    # -- Maximum memory the container may use; exceeding this OOM-kills the pod.
+    memory: 512Mi
+
+# -- Node selector labels used to constrain which nodes the pod can be scheduled on.
+# Example: { kubernetes.io/os: linux }
+nodeSelector: {}
+
+# -- Tolerations allowing the pod to schedule on tainted nodes.
+# Example: [{ key: "dedicated", operator: "Equal", value: "backend", effect: "NoSchedule" }]
+tolerations: []
+
+# -- Affinity rules (node/pod affinity and anti-affinity) for the pod.
+# Example: spread replicas across nodes with podAntiAffinity.
+affinity: {}
+
+# -- Pod-level security context applied to all containers in the pod.
+podSecurityContext: {}
+
+# -- Container-level security context (e.g. runAsNonRoot, readOnlyRootFilesystem).
+securityContext: {}
+
+# -- Annotations added to the pod template (e.g. for Prometheus scraping).
+podAnnotations: {}
+
+# -- Labels added to the pod template in addition to the chart's default labels.
+podLabels: {}
+
+# -- Optional liveness probe override for the backend container.
+# Defaults to an HTTP GET on the service targetPort at /health.
+livenessProbe:
+  # -- Enable the liveness probe.
+  enabled: true
+  # -- HTTP path checked by the liveness probe.
+  path: /health
+  # -- Seconds to wait before the first liveness check.
+  initialDelaySeconds: 15
+  # -- Seconds between liveness checks.
+  periodSeconds: 20
+
+# -- Optional readiness probe override for the backend container.
+# Defaults to an HTTP GET on the service targetPort at /health.
+readinessProbe:
+  # -- Enable the readiness probe.
+  enabled: true
+  # -- HTTP path checked by the readiness probe.
+  path: /health
+  # -- Seconds to wait before the first readiness check.
+  initialDelaySeconds: 5
+  # -- Seconds between readiness checks.
+  periodSeconds: 10
+</｜｜DSML｜｜ parameter>
+</｜｜DSML｜｜ invoke>
+</｜｜DSML｜｜ calls>

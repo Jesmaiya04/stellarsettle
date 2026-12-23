@@ -2553,9 +2553,52 @@ stellar keys generate --global my-account --network testnet
 stellar keys fund my-account --network testnet
 ```
 
+4. Docker (optional — for the full local stack)
+
+Install [Docker](https://docs.docker.com/get-docker/) with the Compose plugin
+(`docker compose version` should succeed). No other local tooling is required
+to run the stack.
+
+### Full local stack with Docker Compose
+
+A `docker-compose.yml` at the repository root starts the whole stack with one
+command:
+
+```bash
+docker compose up
+```
+
+This brings up three services:
+
+| Service | Purpose | URL |
+| --- | --- | --- |
+| `stellar-quickstart` | Local Soroban node (Stellar Quickstart) | Soroban RPC `http://localhost:8000/soroban/rpc` (Horizon `http://localhost:8000`) |
+| `backend` | Node.js event monitor and REST/SSE API | `http://localhost:3000` |
+| `frontend` | Vite dev server for the dashboard | `http://localhost:5173` |
+
+The backend is configured to reach the local Soroban node through the Compose
+network (`http://stellar-quickstart:8000/soroban/rpc`), and the frontend dev
+server proxies API requests to the backend, so no manual wiring is needed.
+
+Override defaults without editing the file by exporting variables before
+`docker compose up` (or placing them in a `.env` file next to the Compose
+file):
+
+```bash
+# Example: point the backend at a different contract and change ports
+export STELLAR_CONTRACT_ID=<CONTRACT_ID>
+export BACKEND_PORT=4000
+export FRONTEND_PORT=5174
+docker compose up
+```
+
+Stop the stack with `docker compose down` (add `-v` to also remove the local
+node's volumes).
+
 ---
 
 Setup & Installation
+=======
 
 ```bash
 # Clone the repo
@@ -2856,6 +2899,36 @@ stellar contract deploy \
 
 > **USDC SAC address on Mainnet:**
 > `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7EJKEF`
+
+---
+
+## Cloud Infrastructure (Terraform)
+
+An example Terraform configuration for deploying the backend to AWS lives in
+[`terraform/`](terraform). It provisions the backend service (ECS Fargate behind
+an Application Load Balancer) together with the supporting networking, logging,
+and IAM resources, and is intended as a starting point you can adapt to your own
+account.
+
+Secrets are **never hardcoded** in the configuration. Instead, they are injected
+at apply time through `TF_VAR_` environment variables or read from AWS SSM
+Parameter Store / Secrets Manager:
+
+```bash
+# Provide secrets via TF_VAR_ variables (recommended for local/CI runs)
+export TF_VAR_metadata_api_key="<your-metadata-api-key>"
+export TF_VAR_database_url="<your-database-url>"
+cd terraform
+terraform init
+terraform plan
+terraform apply
+```
+
+Alternatively, store the values in SSM Parameter Store or Secrets Manager and
+reference them from the task definition so the container receives them as
+environment variables at runtime. See [`terraform/README.md`](terraform/README.md)
+for the full list of variables, the SSM/Secrets Manager wiring, and remote-state
+notes.
 
 ---
 

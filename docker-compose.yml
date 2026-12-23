@@ -1,4 +1,21 @@
 services:
+  stellar-quickstart:
+    image: stellar/quickstart:latest
+    command: ["--local"]
+    environment:
+      NETWORK: "local"
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/soroban/rpc"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+    networks:
+      - stellarsettle
+
   backend:
     build:
       context: ./backend
@@ -9,8 +26,8 @@ services:
       # Override WEB_ORIGIN so CORS allows the frontend container.
       WEB_ORIGIN: "http://localhost:5173"
       # Inherit remaining optional vars from a local .env file when present.
-      STELLAR_NETWORK: "${STELLAR_NETWORK:-testnet}"
-      STELLAR_RPC_URL: "${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}"
+      STELLAR_NETWORK: "${STELLAR_NETWORK:-local}"
+      STELLAR_RPC_URL: "${STELLAR_RPC_URL:-http://stellar-quickstart:8000/soroban/rpc}"
       STELLAR_CONTRACT_ID: "${STELLAR_CONTRACT_ID:-}"
       POLL_INTERVAL_MS: "${POLL_INTERVAL_MS:-5000}"
       METADATA_API_KEY: "${METADATA_API_KEY:-}"
@@ -18,26 +35,37 @@ services:
       - sqlite_data:/app/data
     ports:
       - "8787:8787"
+    depends_on:
+      stellar-quickstart:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/api/health"]
       interval: 15s
       timeout: 5s
       start_period: 15s
       retries: 3
+    networks:
+      - stellarsettle
 
   frontend:
     build:
       context: ./frontend
     environment:
       VITE_BACKEND_URL: "http://localhost:8787"
-      VITE_STELLAR_NETWORK: "${STELLAR_NETWORK:-testnet}"
-      VITE_STELLAR_RPC_URL: "${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}"
+      VITE_STELLAR_NETWORK: "${STELLAR_NETWORK:-local}"
+      VITE_STELLAR_RPC_URL: "${STELLAR_RPC_URL:-http://localhost:8000/soroban/rpc}"
       VITE_STELLAR_CONTRACT_ID: "${STELLAR_CONTRACT_ID:-}"
     ports:
       - "5173:5173"
     depends_on:
       backend:
         condition: service_healthy
+    networks:
+      - stellarsettle
 
 volumes:
   sqlite_data:
+
+networks:
+  stellarsettle:
+    driver: bridge
